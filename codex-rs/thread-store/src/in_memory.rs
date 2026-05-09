@@ -9,10 +9,12 @@ use async_trait::async_trait;
 use chrono::Utc;
 use codex_protocol::ThreadId;
 use codex_protocol::protocol::AskForApproval;
+use codex_protocol::protocol::GitInfo;
 use codex_protocol::protocol::RolloutItem;
 use codex_protocol::protocol::SandboxPolicy;
 
 use crate::AppendThreadItemsParams;
+use crate::ApplyThreadMetadataParams;
 use crate::ArchiveThreadParams;
 use crate::CreateThreadParams;
 use crate::ListThreadsParams;
@@ -107,6 +109,7 @@ pub struct InMemoryThreadStoreCalls {
     pub read_thread: usize,
     pub read_thread_by_rollout_path: usize,
     pub list_threads: usize,
+    pub apply_thread_metadata: usize,
     pub update_thread_metadata: usize,
     pub archive_thread: usize,
     pub unarchive_thread: usize,
@@ -128,6 +131,7 @@ struct InMemoryThreadStoreState {
     created_threads: HashMap<ThreadId, CreateThreadParams>,
     histories: HashMap<ThreadId, Vec<RolloutItem>>,
     names: HashMap<ThreadId, Option<String>>,
+    git_infos: HashMap<ThreadId, Option<GitInfo>>,
     rollout_paths: HashMap<PathBuf, ThreadId>,
 }
 
@@ -185,6 +189,26 @@ impl ThreadStore for InMemoryThreadStore {
             .entry(params.thread_id)
             .or_default()
             .extend(params.items);
+        Ok(())
+    }
+
+    async fn apply_thread_metadata(
+        &self,
+        params: ApplyThreadMetadataParams,
+    ) -> ThreadStoreResult<()> {
+        let mut state = self.state.lock().await;
+        state.calls.apply_thread_metadata += 1;
+        if !state.histories.contains_key(&params.thread_id) {
+            return Err(ThreadStoreError::ThreadNotFound {
+                thread_id: params.thread_id,
+            });
+        }
+        if let Some(name) = params.update.name {
+            state.names.insert(params.thread_id, name);
+        }
+        if let Some(git_info) = params.update.git_info {
+            state.git_infos.insert(params.thread_id, git_info);
+        }
         Ok(())
     }
 
@@ -307,6 +331,7 @@ fn stored_thread_from_state(
         items: history_items.clone(),
     });
     let name = state.names.get(&thread_id).cloned().flatten();
+    let git_info = state.git_infos.get(&thread_id).cloned().flatten();
     let rollout_path = state
         .rollout_paths
         .iter()
@@ -333,7 +358,7 @@ fn stored_thread_from_state(
         agent_nickname: None,
         agent_role: None,
         agent_path: None,
-        git_info: None,
+        git_info,
         approval_mode: AskForApproval::Never,
         sandbox_policy: SandboxPolicy::new_read_only_policy(),
         token_usage: None,
