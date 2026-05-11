@@ -124,6 +124,7 @@ impl ManagedClient {
 pub(crate) struct AsyncManagedClient {
     pub(crate) client: Shared<BoxFuture<'static, Result<ManagedClient, StartupOutcomeError>>>,
     pub(crate) startup_snapshot: Option<Vec<ToolInfo>>,
+    pub(crate) startup_requested: Arc<AtomicBool>,
     pub(crate) startup_complete: Arc<AtomicBool>,
     pub(crate) tool_plugin_provenance: Arc<ToolPluginProvenance>,
     pub(crate) cancel_token: CancellationToken,
@@ -145,6 +146,7 @@ impl AsyncManagedClient {
         runtime_environment: McpRuntimeEnvironment,
         runtime_auth_provider: Option<SharedAuthProvider>,
         client_elicitation_capability: ElicitationCapability,
+        auto_start_cached_snapshot: bool,
     ) -> Self {
         let tool_filter = server
             .configured_config()
@@ -156,6 +158,7 @@ impl AsyncManagedClient {
         )
         .map(|tools| filter_tools(tools, &tool_filter));
         let startup_tool_filter = tool_filter;
+        let startup_requested = Arc::new(AtomicBool::new(false));
         let startup_complete = Arc::new(AtomicBool::new(false));
         let startup_complete_for_fut = Arc::clone(&startup_complete);
         let cancel_token_for_fut = cancel_token.clone();
@@ -207,7 +210,8 @@ impl AsyncManagedClient {
             outcome
         };
         let client = fut.boxed().shared();
-        if startup_snapshot.is_some() {
+        if auto_start_cached_snapshot && startup_snapshot.is_some() {
+            startup_requested.store(true, Ordering::Release);
             let startup_task = client.clone();
             tokio::spawn(async move {
                 let _ = startup_task.await;
@@ -217,6 +221,7 @@ impl AsyncManagedClient {
         Self {
             client,
             startup_snapshot,
+            startup_requested,
             startup_complete,
             tool_plugin_provenance,
             cancel_token,
@@ -224,11 +229,15 @@ impl AsyncManagedClient {
     }
 
     pub(crate) async fn client(&self) -> Result<ManagedClient, StartupOutcomeError> {
+        self.startup_requested.store(true, Ordering::Release);
         self.client.clone().await
     }
 
     pub(crate) async fn shutdown(&self) {
         self.cancel_token.cancel();
+        if !self.startup_requested.load(Ordering::Acquire) {
+            return;
+        }
         match self.client().await {
             Ok(client) => client.client.shutdown().await,
             Err(StartupOutcomeError::Cancelled) => {}

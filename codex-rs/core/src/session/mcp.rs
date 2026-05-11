@@ -268,6 +268,13 @@ impl Session {
         reason = "MCP tool metadata reads through the session-owned manager guard"
     )]
     pub(crate) async fn resolve_mcp_tool_info(&self, tool_name: &ToolName) -> Option<ToolInfo> {
+        if let Some(snapshot) = self.services.inherited_mcp_tool_snapshot.lock().await.clone() {
+            return snapshot
+                .tools
+                .into_iter()
+                .find(|tool| tool.canonical_tool_name() == *tool_name);
+        }
+
         self.services
             .mcp_connection_manager
             .read()
@@ -333,6 +340,7 @@ impl Session {
             tool_plugin_provenance,
             auth.as_ref(),
             elicitation_reviewer,
+            McpStartupMode::Eager,
         )
         .await;
         {
@@ -352,6 +360,7 @@ impl Session {
             std::mem::replace(&mut *manager, refreshed_manager)
         };
         old_manager.shutdown().await;
+        *self.services.inherited_mcp_tool_snapshot.lock().await = None;
     }
 
     pub(crate) async fn refresh_mcp_servers_if_requested(

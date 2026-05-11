@@ -1,4 +1,5 @@
 pub use connection_manager::McpConnectionManager;
+pub use connection_manager::McpStartupMode;
 pub use elicitation::ElicitationReviewRequest;
 pub use elicitation::ElicitationReviewer;
 pub use elicitation::ElicitationReviewerHandle;

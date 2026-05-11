@@ -344,6 +344,19 @@ impl Session {
         self.services.agent_control.session_id()
     }
 
+    pub(crate) async fn mcp_tool_snapshot(&self) -> McpToolSnapshot {
+        if let Some(snapshot) = self.services.inherited_mcp_tool_snapshot.lock().await.clone() {
+            return snapshot;
+        }
+
+        let manager = self.services.mcp_connection_manager.read().await;
+        McpToolSnapshot {
+            has_servers: manager.has_servers(),
+            tools: manager.list_all_tools().await,
+            parallel_mcp_server_names: manager.parallel_tool_call_server_names(),
+        }
+    }
+
     #[instrument(name = "session_init", level = "info", skip_all)]
     #[allow(clippy::too_many_arguments)]
     #[expect(
@@ -370,6 +383,7 @@ impl Session {
         analytics_events_client: Option<AnalyticsEventsClient>,
         thread_store: Arc<dyn ThreadStore>,
         parent_rollout_thread_trace: ThreadTraceContext,
+        inherited_mcp_tool_snapshot: Option<McpToolSnapshot>,
         attestation_provider: Option<Arc<dyn AttestationProvider>>,
     ) -> anyhow::Result<Arc<Self>> {
         debug!(
@@ -833,6 +847,7 @@ impl Session {
                     &config.permissions.approval_policy,
                     &config.permissions.permission_profile,
                 ))),
+                inherited_mcp_tool_snapshot: Mutex::new(inherited_mcp_tool_snapshot.clone()),
                 mcp_startup_cancellation_token: Mutex::new(CancellationToken::new()),
                 unified_exec_manager: UnifiedExecProcessManager::new(
                     config.background_terminal_max_timeout,
@@ -969,6 +984,12 @@ impl Session {
             } else {
                 ElicitationCapability::default()
             };
+            let mcp_startup_mode =
+                if inherited_mcp_tool_snapshot.is_some() && required_mcp_servers.is_empty() {
+                    McpStartupMode::Lazy
+                } else {
+                    McpStartupMode::Eager
+                };
             {
                 let mut cancel_guard = sess.services.mcp_startup_cancellation_token.lock().await;
                 cancel_guard.cancel();
@@ -1015,6 +1036,7 @@ impl Session {
                 tool_plugin_provenance,
                 auth,
                 Some(sess.mcp_elicitation_reviewer()),
+                mcp_startup_mode,
             )
             .instrument(info_span!(
                 "session_init.mcp_manager_init",

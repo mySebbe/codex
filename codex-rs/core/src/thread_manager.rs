@@ -1123,6 +1123,9 @@ impl ThreadManagerState {
         let parent_rollout_thread_trace = self
             .parent_rollout_thread_trace_for_source(&session_source, &initial_history)
             .await;
+        let inherited_mcp_tool_snapshot = self
+            .mcp_tool_snapshot_for_spawn(&session_source, &initial_history)
+            .await;
         let tracked_session_source = session_source.clone();
         let CodexSpawnOk {
             codex, thread_id, ..
@@ -1145,6 +1148,7 @@ impl ThreadManagerState {
             metrics_service_name,
             inherited_shell_snapshot,
             inherited_exec_policy,
+            inherited_mcp_tool_snapshot,
             parent_rollout_thread_trace,
             user_shell_override,
             parent_trace,
@@ -1240,6 +1244,24 @@ impl ThreadManagerState {
             .ok()
             .map(|thread| thread.codex.session.services.rollout_thread_trace.clone())
             .unwrap_or_else(codex_rollout_trace::ThreadTraceContext::disabled)
+    }
+
+    async fn mcp_tool_snapshot_for_spawn(
+        &self,
+        session_source: &SessionSource,
+        initial_history: &InitialHistory,
+    ) -> Option<crate::state::McpToolSnapshot> {
+        let parent_thread_id = if let SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
+            parent_thread_id, ..
+        }) = session_source
+        {
+            *parent_thread_id
+        } else {
+            initial_history.forked_from_id()?
+        };
+
+        let parent_thread = self.get_thread(parent_thread_id).await.ok()?;
+        Some(parent_thread.codex.session.mcp_tool_snapshot().await)
     }
 }
 

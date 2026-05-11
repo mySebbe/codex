@@ -38,6 +38,7 @@ use serde_json::Value;
 
 use crate::codex_apps::codex_apps_tools_cache_key;
 use crate::connection_manager::McpConnectionManager;
+use crate::connection_manager::McpStartupMode;
 use crate::runtime::McpRuntimeEnvironment;
 use crate::server::EffectiveMcpServer;
 
@@ -279,6 +280,7 @@ pub async fn read_mcp_resource(
         tool_plugin_provenance(config),
         auth,
         /*elicitation_reviewer*/ None,
+        McpStartupMode::Eager,
     )
     .await;
 
@@ -348,6 +350,7 @@ pub async fn collect_mcp_server_status_snapshot_with_detail(
         tool_plugin_provenance,
         auth,
         /*elicitation_reviewer*/ None,
+        McpStartupMode::Eager,
     )
     .await;
 

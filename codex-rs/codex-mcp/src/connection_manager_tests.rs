@@ -682,6 +682,7 @@ async fn list_all_tools_uses_startup_snapshot_while_client_is_pending() {
         CODEX_APPS_MCP_SERVER_NAME,
         "calendar_create_event",
     )];
+    let startup_requested = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let pending_client = futures::future::pending::<Result<ManagedClient, StartupOutcomeError>>()
         .boxed()
         .shared();
@@ -694,6 +695,7 @@ async fn list_all_tools_uses_startup_snapshot_while_client_is_pending() {
         AsyncManagedClient {
             client: pending_client,
             startup_snapshot: Some(startup_tools),
+            startup_requested: Arc::clone(&startup_requested),
             startup_complete: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             tool_plugin_provenance: Arc::new(ToolPluginProvenance::default()),
             cancel_token: CancellationToken::new(),
@@ -710,6 +712,7 @@ async fn list_all_tools_uses_startup_snapshot_while_client_is_pending() {
         .expect("tool from startup cache");
     assert_eq!(tool.server_name, CODEX_APPS_MCP_SERVER_NAME);
     assert_eq!(tool.callable_name, "calendar_create_event");
+    assert!(!startup_requested.load(std::sync::atomic::Ordering::Acquire));
 }
 
 #[tokio::test]
@@ -727,6 +730,7 @@ async fn resolve_tool_info_accepts_canonical_namespaced_tool_names() {
         AsyncManagedClient {
             client: pending_client,
             startup_snapshot: Some(startup_tools),
+            startup_requested: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             startup_complete: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             tool_plugin_provenance: Arc::new(ToolPluginProvenance::default()),
             cancel_token: CancellationToken::new(),
@@ -764,6 +768,7 @@ async fn list_all_tools_blocks_while_client_is_pending_without_startup_snapshot(
         AsyncManagedClient {
             client: pending_client,
             startup_snapshot: None,
+            startup_requested: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             startup_complete: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             tool_plugin_provenance: Arc::new(ToolPluginProvenance::default()),
             cancel_token: CancellationToken::new(),
@@ -789,6 +794,7 @@ async fn list_all_tools_does_not_block_when_startup_snapshot_cache_hit_is_empty(
         AsyncManagedClient {
             client: pending_client,
             startup_snapshot: Some(Vec::new()),
+            startup_requested: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             startup_complete: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             tool_plugin_provenance: Arc::new(ToolPluginProvenance::default()),
             cancel_token: CancellationToken::new(),
@@ -824,6 +830,7 @@ async fn list_all_tools_uses_startup_snapshot_when_client_startup_fails() {
         AsyncManagedClient {
             client: failed_client,
             startup_snapshot: Some(startup_tools),
+            startup_requested: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             startup_complete,
             tool_plugin_provenance: Arc::new(ToolPluginProvenance::default()),
             cancel_token: CancellationToken::new(),
@@ -840,6 +847,34 @@ async fn list_all_tools_uses_startup_snapshot_when_client_startup_fails() {
         .expect("tool from startup cache");
     assert_eq!(tool.server_name, CODEX_APPS_MCP_SERVER_NAME);
     assert_eq!(tool.callable_name, "calendar_create_event");
+}
+
+#[tokio::test]
+async fn shutdown_skips_never_started_lazy_client() {
+    let startup_requested = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let pending_client = futures::future::pending::<Result<ManagedClient, StartupOutcomeError>>()
+        .boxed()
+        .shared();
+    let approval_policy = Constrained::allow_any(AskForApproval::OnFailure);
+    let permission_profile = Constrained::allow_any(PermissionProfile::default());
+    let mut manager =
+        McpConnectionManager::new_uninitialized(&approval_policy, &permission_profile);
+    manager.clients.insert(
+        "rmcp".to_string(),
+        AsyncManagedClient {
+            client: pending_client,
+            startup_snapshot: Some(vec![create_test_tool("rmcp", "echo")]),
+            startup_requested: Arc::clone(&startup_requested),
+            startup_complete: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            tool_plugin_provenance: Arc::new(ToolPluginProvenance::default()),
+            cancel_token: CancellationToken::new(),
+        },
+    );
+
+    tokio::time::timeout(Duration::from_millis(10), manager.shutdown())
+        .await
+        .expect("shutdown should not wait on a never-started lazy client");
+    assert!(!startup_requested.load(std::sync::atomic::Ordering::Acquire));
 }
 
 #[test]

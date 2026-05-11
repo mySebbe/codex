@@ -260,6 +260,80 @@ fn skill_message(text: &str) -> ResponseItem {
     }
 }
 
+fn test_mcp_tool_info(server_name: &str, tool_name: &str) -> codex_mcp::ToolInfo {
+    codex_mcp::ToolInfo {
+        server_name: server_name.to_string(),
+        callable_name: tool_name.to_string(),
+        callable_namespace: format!("mcp__{server_name}__"),
+        namespace_description: None,
+        tool: rmcp::model::Tool {
+            name: tool_name.to_string().into(),
+            title: None,
+            description: Some(format!("Test tool: {tool_name}").into()),
+            input_schema: Arc::new(rmcp::model::JsonObject::default()),
+            output_schema: None,
+            annotations: None,
+            execution: None,
+            icons: None,
+            meta: None,
+        },
+        connector_id: None,
+        connector_name: None,
+        plugin_display_names: Vec::new(),
+    }
+}
+
+#[tokio::test]
+async fn built_tools_uses_inherited_mcp_snapshot() {
+    let (session, turn_context, _rx) = make_session_and_context_with_rx().await;
+    let tool = test_mcp_tool_info("parent", "echo");
+    *session.services.inherited_mcp_tool_snapshot.lock().await = Some(McpToolSnapshot {
+        has_servers: true,
+        tools: vec![tool],
+        parallel_mcp_server_names: HashSet::from(["parent".to_string()]),
+    });
+
+    let router = turn::built_tools(
+        &session,
+        &turn_context,
+        &[],
+        &HashSet::new(),
+        /*skills_outcome*/ None,
+        &CancellationToken::new(),
+    )
+    .await
+    .expect("router should build from inherited MCP snapshot");
+
+    assert!(
+        router
+            .find_spec(&ToolName::namespaced("mcp__parent__", "echo"))
+            .is_some()
+    );
+
+    let call = ToolRouter::build_tool_call(
+        session.as_ref(),
+        ResponseItem::FunctionCall {
+            id: None,
+            name: "echo".to_string(),
+            namespace: Some("mcp__parent__".to_string()),
+            arguments: "{}".to_string(),
+            call_id: "call-1".to_string(),
+        },
+    )
+    .await
+    .expect("tool call should be parsed")
+    .expect("tool call should be present");
+
+    assert!(matches!(
+        call.payload,
+        crate::tools::context::ToolPayload::Mcp {
+            ref server,
+            ref tool,
+            ..
+        } if server == "parent" && tool == "echo"
+    ));
+}
+
 #[tokio::test]
 async fn regular_turn_emits_turn_started_without_waiting_for_startup_prewarm() {
     let (sess, tc, rx) = make_session_and_context_with_rx().await;
@@ -3735,6 +3809,7 @@ async fn session_new_fails_when_zsh_fork_enabled_without_zsh_path() {
             /*state_db*/ None,
         )),
         codex_rollout_trace::ThreadTraceContext::disabled(),
+        /*inherited_mcp_tool_snapshot*/ None,
         /*attestation_provider*/ None,
     )
     .await;
@@ -3843,6 +3918,7 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
             &config.permissions.approval_policy,
             &config.permissions.permission_profile,
         ))),
+        inherited_mcp_tool_snapshot: Mutex::new(None),
         mcp_startup_cancellation_token: Mutex::new(CancellationToken::new()),
         unified_exec_manager: UnifiedExecProcessManager::new(
             config.background_terminal_max_timeout,
@@ -4075,6 +4151,7 @@ async fn make_session_with_config_and_rx(
             /*state_db*/ None,
         )),
         codex_rollout_trace::ThreadTraceContext::disabled(),
+        /*inherited_mcp_tool_snapshot*/ None,
         /*attestation_provider*/ None,
     )
     .await?;
@@ -4185,6 +4262,7 @@ async fn make_session_with_history_source_and_agent_control_and_rx(
             ),
         )),
         codex_rollout_trace::ThreadTraceContext::disabled(),
+        /*inherited_mcp_tool_snapshot*/ None,
         /*attestation_provider*/ None,
     )
     .await?;
@@ -5563,6 +5641,7 @@ where
             &config.permissions.approval_policy,
             &config.permissions.permission_profile,
         ))),
+        inherited_mcp_tool_snapshot: Mutex::new(None),
         mcp_startup_cancellation_token: Mutex::new(CancellationToken::new()),
         unified_exec_manager: UnifiedExecProcessManager::new(
             config.background_terminal_max_timeout,

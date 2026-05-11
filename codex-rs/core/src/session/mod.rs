@@ -64,6 +64,7 @@ use codex_login::auth_env_telemetry::collect_auth_env_telemetry;
 use codex_login::default_client::originator;
 use codex_mcp::McpConnectionManager;
 use codex_mcp::McpRuntimeEnvironment;
+use codex_mcp::McpStartupMode;
 use codex_mcp::ToolInfo;
 use codex_mcp::codex_apps_tools_cache_key;
 use codex_models_manager::manager::RefreshStrategy;
@@ -290,6 +291,7 @@ use crate::shell_snapshot::ShellSnapshot;
 use crate::state::ActiveTurn;
 use crate::state::MailboxDeliveryPhase;
 use crate::state::PendingRequestPermissions;
+use crate::state::McpToolSnapshot;
 use crate::state::SessionServices;
 use crate::state::SessionState;
 #[cfg(test)]
@@ -405,6 +407,7 @@ pub(crate) struct CodexSpawnArgs {
     pub(crate) metrics_service_name: Option<String>,
     pub(crate) inherited_shell_snapshot: Option<Arc<ShellSnapshot>>,
     pub(crate) inherited_exec_policy: Option<Arc<ExecPolicyManager>>,
+    pub(crate) inherited_mcp_tool_snapshot: Option<McpToolSnapshot>,
     /// Parent rollout trace used only to derive fresh spawned child traces.
     ///
     /// Root sessions and non-thread-spawn subagents pass a disabled context;
@@ -470,6 +473,7 @@ impl Codex {
             inherited_shell_snapshot,
             user_shell_override,
             inherited_exec_policy,
+            inherited_mcp_tool_snapshot,
             parent_rollout_thread_trace,
             parent_trace: _,
             environment_selections,
@@ -661,6 +665,7 @@ impl Codex {
             analytics_events_client,
             thread_store,
             parent_rollout_thread_trace,
+            inherited_mcp_tool_snapshot,
             attestation_provider,
         )
         .await
@@ -2668,13 +2673,15 @@ impl Session {
             }
         }
         if turn_context.config.include_apps_instructions && turn_context.apps_enabled() {
-            let mcp_connection_manager = self.services.mcp_connection_manager.read().await;
+            let snapshot = self.mcp_tool_snapshot().await;
             let accessible_and_enabled_connectors =
-                connectors::list_accessible_and_enabled_connectors_from_manager(
-                    &mcp_connection_manager,
+                connectors::with_app_enabled_state(
+                    connectors::accessible_connectors_from_mcp_tools(&snapshot.tools),
                     &turn_context.config,
                 )
-                .await;
+                .into_iter()
+                .filter(|connector| connector.is_accessible && connector.is_enabled)
+                .collect::<Vec<_>>();
             if let Some(apps_instructions) =
                 AppsInstructions::from_connectors(&accessible_and_enabled_connectors)
             {
