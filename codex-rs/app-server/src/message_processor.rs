@@ -947,6 +947,14 @@ impl MessageProcessor {
                 self.handle_model_provider_capabilities_read(request_id_for_connection(request_id))
                     .await;
             }
+            ClientRequest::RuntimeInstall { request_id, params } => {
+                let result = crate::runtime_install::install_runtime(params)
+                    .boxed()
+                    .await;
+                self.outgoing
+                    .send_result(request_id_for_connection(request_id), result)
+                    .await;
+            }
             other => {
                 // Box the delegated future so this wrapper's async state machine does not
                 // inline the full `CodexMessageProcessor::process_request` future, which

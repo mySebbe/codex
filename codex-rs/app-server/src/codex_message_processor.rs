@@ -1371,6 +1371,9 @@ impl CodexMessageProcessor {
                     "ModelProviderCapabilitiesRead request reached CodexMessageProcessor unexpectedly"
                 );
             }
+            ClientRequest::RuntimeInstall { .. } => {
+                warn!("RuntimeInstall request reached CodexMessageProcessor unexpectedly");
+            }
             ClientRequest::ExternalAgentConfigDetect { .. }
             | ClientRequest::ExternalAgentConfigImport { .. } => {
                 warn!("ExternalAgentConfig request reached CodexMessageProcessor unexpectedly");
